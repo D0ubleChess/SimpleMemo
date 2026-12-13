@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 DB_PATH = Path(os.environ.get("MEMO_DB") or Path(__file__).with_name("memo.sqlite3"))
 UUID_PATTERN = r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
 SyncCode = Annotated[str, Header(alias="X-Sync-Code", pattern=UUID_PATTERN)]
+# 与客户端的 Number.isSafeInteger 校验保持一致。
+MAX_SAFE_INTEGER = 2**53 - 1
 
 
 class Memo(BaseModel):
@@ -21,7 +23,7 @@ class Memo(BaseModel):
     title: str
     content: str
     isImportant: bool
-    updatedAt: int
+    updatedAt: Annotated[int, Field(ge=-MAX_SAFE_INTEGER, le=MAX_SAFE_INTEGER)]
 
     @model_validator(mode="after")
     def check_text(self) -> Self:
@@ -62,6 +64,8 @@ def put_memos(
         str, Header(alias="Content-Type", pattern=r"(?i)^application/json(?:\s*;.*)?$")
     ],
 ) -> dict[str, bool]:
+    if len({memo.id for memo in memos}) != len(memos):
+        raise HTTPException(status_code=422, detail="备忘录 ID 重复")
     data = json.dumps([memo.model_dump() for memo in memos], ensure_ascii=False)
     # 请求校验通过后，用一条 SQL 原子覆盖整份数据。
     with closing(sqlite3.connect(DB_PATH)) as db, db:
