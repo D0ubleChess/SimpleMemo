@@ -1,25 +1,32 @@
 import { hasMemoText, Memo, memoDate, parseMemos } from '../models/Memo';
+import { TAGS, TagStyle } from '../components/TagStyle';
 import { cloudSync, memoStorage } from '../utils/MemoStorage';
 
 interface MemoRouteParams {
   id: string;
+  tag: string;
 }
 
 @Entry
 @Component
 struct MemoDetail {
-  @StorageLink('memoList') @Watch('refreshMemo') private memoJson: string = '[]';
+  @StorageLink('todoList') @Watch('refreshMemo') private memoJson: string = '[]';
   @State private current: Memo | undefined = undefined;
   @State private editing: boolean = false;
   @State private draftTitle: string = '';
   @State private draftContent: string = '';
+  @State private draftTags: string[] = [];
   @State private inputError: string = '';
   private memoId: string = '';
+  private editStartedAt: number = 0;
 
   aboutToAppear(): void {
     const params = this.getUIContext().getRouter().getParams() as MemoRouteParams | undefined;
     this.memoId = params?.id ?? '';
     this.editing = !this.memoId;
+    if (this.editing && params?.tag) {
+      this.draftTags = [params.tag];
+    }
     this.refreshMemo();
   }
 
@@ -29,8 +36,10 @@ struct MemoDetail {
 
   private beginEdit(): void {
     if (this.current) {
+      this.editStartedAt = this.current.updatedAt;
       this.draftTitle = this.current.title;
       this.draftContent = this.current.content;
+      this.draftTags = this.current.tags.slice();
       this.inputError = '';
       this.editing = true;
     }
@@ -42,6 +51,7 @@ struct MemoDetail {
     } else {
       this.draftTitle = '';
       this.draftContent = '';
+      this.draftTags = [];
       this.editing = false;
     }
   }
@@ -59,7 +69,11 @@ struct MemoDetail {
       this.inputError = '请填写标题或正文';
       return;
     }
-    if (!memoStorage.save(this.memoId, this.draftTitle, this.draftContent)) {
+    if (this.current && this.current.updatedAt !== this.editStartedAt) {
+      this.inputError = '这条备忘录已在其他设备更新，请复制草稿后取消并重新编辑';
+      return;
+    }
+    if (!memoStorage.save(this.memoId, this.draftTitle, this.draftContent, this.draftTags)) {
       this.inputError = '这条备忘录已被删除';
       return;
     }
@@ -72,8 +86,14 @@ struct MemoDetail {
     }
   }
 
-  private toggleImportant(): void {
-    if (memoStorage.toggleImportant(this.memoId)) {
+  private toggleTag(tag: string): void {
+    this.draftTags = this.draftTags.includes(tag)
+      ? this.draftTags.filter((item: string) => item !== tag)
+      : this.draftTags.concat(tag);
+  }
+
+  private toggleCompleted(): void {
+    if (memoStorage.toggleCompleted(this.memoId)) {
       cloudSync.sync();
     }
   }
@@ -117,13 +137,34 @@ struct MemoDetail {
         Button('保存').height(44).fontSize(15).backgroundColor($r('app.color.blue'))
           .onClick(() => { this.save(); })
       } else if (this.current) {
-        Button(this.current.isImportant ? '取消重要' : '标为重要')
+        Button(this.current.isCompleted ? '标为未完成' : '标为完成')
           .height(44).fontSize(15).fontColor($r('app.color.blue')).backgroundColor($r('app.color.blue_tint'))
-          .onClick(() => { this.toggleImportant(); })
+          .onClick(() => { this.toggleCompleted(); })
         Button('编辑').height(44).fontSize(15).backgroundColor($r('app.color.blue'))
           .onClick(() => { this.beginEdit(); })
       }
     }.width('100%')
+  }
+
+  @Builder
+  private tagPicker() {
+    Row({ space: 8 }) {
+      ForEach(TAGS, (tag: TagStyle) => {
+        Row({ space: 5 }) {
+          Image(tag.icon).width(18).height(18).fillColor(tag.accent)
+          Text(tag.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor(tag.ink)
+          if (this.draftTags.includes(tag.id)) {
+            Text('✓').fontSize(15).fontWeight(FontWeight.Bold).fontColor(tag.ink)
+          }
+        }
+        .layoutWeight(1).height(40).justifyContent(FlexAlign.Center)
+        .borderRadius(20).backgroundColor(tag.background)
+        .border({ width: this.draftTags.includes(tag.id) ? 2 : 1, color: tag.accent })
+        .accessibilityText(tag.name + (this.draftTags.includes(tag.id) ? '，已选中' : '，未选中'))
+        .onClick(() => { this.toggleTag(tag.id); })
+      }, (tag: TagStyle) => tag.id)
+    }.width('100%')
+    Text('可多选，未选择时默认归入日常').fontSize(13).fontColor('#737F90')
   }
 
   @Builder
@@ -142,6 +183,8 @@ struct MemoDetail {
           this.draftTitle = value;
           this.inputError = '';
         })
+      Text('标签').fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).margin({ top: 8 })
+      this.tagPicker()
       Text('正文').fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).margin({ top: 8 })
       TextArea({ placeholder: '输入正文', text: this.draftContent })
         .width('100%').height(280).fontSize(17).lineHeight(26).fontColor($r('app.color.ink'))
@@ -162,9 +205,18 @@ struct MemoDetail {
         }
         Row({ space: 10 }) {
           Text(memoDate(this.current.updatedAt, true)).fontSize(14).fontColor($r('app.color.secondary_text'))
-          if (this.current.isImportant) {
-            Text('★ 重要').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
-          }
+          Text(this.current.isCompleted ? '已完成' : '未完成').fontSize(14).fontColor($r('app.color.blue'))
+        }.width('100%')
+        Row({ space: 8 }) {
+          ForEach(TAGS, (tag: TagStyle) => {
+            if (this.current?.tags.includes(tag.id)) {
+              Row({ space: 4 }) {
+                Image(tag.icon).width(15).height(15).fillColor(tag.accent)
+                Text(tag.name).fontSize(13).fontColor(tag.ink)
+              }.backgroundColor(tag.background).borderRadius(16)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            }
+          }, (tag: TagStyle) => tag.id)
         }.width('100%')
         if (this.current.content) {
           Text(this.current.content).width('100%').fontSize(17).lineHeight(27).fontColor($r('app.color.ink'))

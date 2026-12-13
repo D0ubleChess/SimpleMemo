@@ -1,5 +1,5 @@
 import { util } from '@kit.ArkTS';
-import { hasMemoText, Memo, parseMemos } from '../models/Memo';
+import { hasMemoText, Memo, parseMemos, validTags } from '../models/Memo';
 import { CloudSync, SyncStorage } from './CloudSync';
 
 export class MemoStorage implements SyncStorage {
@@ -9,22 +9,23 @@ export class MemoStorage implements SyncStorage {
     if (AppStorage.get<boolean>('memoReady')) {
       return;
     }
-    PersistentStorage.persistProp('memoList', '[]');
-    PersistentStorage.persistProp('syncCode', '');
-    PersistentStorage.persistProp('needSync', false);
+    // 列表、同步码和待上传状态在页面绑定前一起恢复。
+    PersistentStorage.persistProp('todoList', '[]');
+    PersistentStorage.persistProp('todoSyncCode', '');
+    PersistentStorage.persistProp('todoNeedSync', false);
     AppStorage.setOrCreate('memoReady', true);
   }
 
   getMemoJson(): string {
-    return AppStorage.get<string>('memoList') ?? '[]';
+    return AppStorage.get<string>('todoList') ?? '[]';
   }
 
   getSyncCode(): string {
-    return AppStorage.get<string>('syncCode') ?? '';
+    return AppStorage.get<string>('todoSyncCode') ?? '';
   }
 
   hasPendingChange(): boolean {
-    return AppStorage.get<boolean>('needSync') ?? false;
+    return AppStorage.get<boolean>('todoNeedSync') ?? false;
   }
 
   getRevision(): number {
@@ -35,8 +36,9 @@ export class MemoStorage implements SyncStorage {
     return parseMemos(this.getMemoJson()) ?? [];
   }
 
-  save(id: string, title: string, content: string): boolean {
-    if (!hasMemoText(title, content)) {
+  save(id: string, title: string, content: string, tags: string[]): boolean {
+    const selected = tags.length > 0 ? tags : ['daily'];
+    if (!hasMemoText(title, content) || !validTags(selected)) {
       return false;
     }
     const memos = this.readMemos();
@@ -48,7 +50,8 @@ export class MemoStorage implements SyncStorage {
       id: id || util.generateRandomUUID(),
       title: title.trim(),
       content: content,
-      isImportant: index >= 0 && memos[index].isImportant,
+      tags: selected,
+      isCompleted: index >= 0 && memos[index].isCompleted,
       updatedAt: Date.now()
     };
     if (index < 0) {
@@ -60,14 +63,14 @@ export class MemoStorage implements SyncStorage {
     return true;
   }
 
-  toggleImportant(id: string): boolean {
+  toggleCompleted(id: string): boolean {
     const memos = this.readMemos();
     const memo = memos.find((item: Memo) => item.id === id);
     if (!memo) {
       return false;
     }
-    memo.isImportant = !memo.isImportant;
-    memo.updatedAt = Date.now();
+    // 只改完成状态，勾选时保留在各分组中的位置。
+    memo.isCompleted = !memo.isCompleted;
     this.saveLocalChange(memos);
     return true;
   }
@@ -84,29 +87,29 @@ export class MemoStorage implements SyncStorage {
 
   createSyncCode(): void {
     if (!this.getSyncCode()) {
-      AppStorage.set('needSync', true);
-      AppStorage.set('syncCode', util.generateRandomUUID());
+      AppStorage.set('todoNeedSync', true);
+      AppStorage.set('todoSyncCode', util.generateRandomUUID());
     }
   }
 
   acceptUpload(): void {
-    AppStorage.set('needSync', false);
+    AppStorage.set('todoNeedSync', false);
   }
 
   acceptDownload(memos: Memo[]): void {
-    AppStorage.set('memoList', JSON.stringify(memos));
+    AppStorage.set('todoList', JSON.stringify(memos));
   }
 
   bindAfterDownload(code: string, memos: Memo[]): void {
     this.acceptDownload(memos);
-    AppStorage.set('needSync', false);
-    AppStorage.set('syncCode', code);
+    AppStorage.set('todoNeedSync', false);
+    AppStorage.set('todoSyncCode', code);
   }
 
   private saveLocalChange(memos: Memo[]): void {
     this.revision++;
-    AppStorage.set('needSync', true);
-    AppStorage.set('memoList', JSON.stringify(memos));
+    AppStorage.set('todoNeedSync', true);
+    AppStorage.set('todoList', JSON.stringify(memos));
   }
 }
 

@@ -3,7 +3,7 @@ import os
 import sqlite3
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -22,14 +22,17 @@ class Memo(BaseModel):
     id: Annotated[str, Field(pattern=UUID_PATTERN)]
     title: str
     content: str
-    isImportant: bool
+    tags: Annotated[list[Literal["daily", "study", "urgent"]], Field(min_length=1, max_length=3)]
+    isCompleted: bool
     updatedAt: Annotated[int, Field(ge=-MAX_SAFE_INTEGER, le=MAX_SAFE_INTEGER)]
 
     @model_validator(mode="after")
-    def check_text(self) -> Self:
+    def check_memo(self) -> Self:
         # 只用去空白后的文本判断是否为空，保存时保留原文。
-        if not self.title.strip() and not self.content.strip():
+        if not (self.title + self.content).replace("\ufeff", "").strip():
             raise ValueError("标题与正文至少填写一项")
+        if len(self.tags) != len(set(self.tags)):
+            raise ValueError("标签不能重复")
         return self
 
 
@@ -64,7 +67,7 @@ def put_memos(
         str, Header(alias="Content-Type", pattern=r"(?i)^application/json(?:\s*;.*)?$")
     ],
 ) -> dict[str, bool]:
-    if len({memo.id for memo in memos}) != len(memos):
+    if len({memo.id.lower() for memo in memos}) != len(memos):
         raise HTTPException(status_code=422, detail="备忘录 ID 重复")
     data = json.dumps([memo.model_dump() for memo in memos], ensure_ascii=False)
     # 请求校验通过后，用一条 SQL 原子覆盖整份数据。

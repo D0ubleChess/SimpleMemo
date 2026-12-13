@@ -1,7 +1,8 @@
 import { FrameCallback, UIContext } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { MemoItem } from '../components/MemoItem';
-import { Memo, parseMemos } from '../models/Memo';
+import { MemoGroup } from '../components/MemoGroup';
+import { TAGS, TagStyle } from '../components/TagStyle';
+import { Memo, memosForTag, parseMemos } from '../models/Memo';
 import { SyncResult, syncMessage } from '../utils/CloudSync';
 import { cloudSync, memoStorage } from '../utils/MemoStorage';
 
@@ -40,13 +41,12 @@ struct Index {
 
 @Component
 struct MemoHome {
-  @StorageLink('memoList') @Watch('refreshList') private memoJson: string = '[]';
-  @StorageLink('syncCode') private syncCode: string = '';
-  @StorageLink('needSync') private needSync: boolean = false;
+  @StorageLink('todoList') @Watch('refreshList') private memoJson: string = '[]';
+  @StorageLink('todoSyncCode') private syncCode: string = '';
+  @StorageLink('todoNeedSync') private needSync: boolean = false;
   @State private memos: Memo[] = [];
   @State private syncing: boolean = false;
   @State private settingsWorking: boolean = false;
-  private listVersion: number = 0;
   private settings: CustomDialogController = new CustomDialogController({
     builder: SyncSettings({ working: $settingsWorking }),
     autoCancel: false,
@@ -63,13 +63,12 @@ struct MemoHome {
   }
 
   private refreshList(): void {
-    this.listVersion++;
     this.memos = (parseMemos(this.memoJson) ?? []).sort((a: Memo, b: Memo) => b.updatedAt - a.updatedAt);
   }
 
-  private async openMemo(id: string = ''): Promise<void> {
+  private async openMemo(id: string = '', tag: string = ''): Promise<void> {
     try {
-      await this.getUIContext().getRouter().pushUrl({ url: 'pages/MemoDetail', params: { id: id } });
+      await this.getUIContext().getRouter().pushUrl({ url: 'pages/MemoDetail', params: { id: id, tag: tag } });
     } catch {
       showToast(this.getUIContext(), '打开备忘录失败');
     }
@@ -98,20 +97,18 @@ struct MemoHome {
         Text('有待上传的修改').fontSize(13).fontColor($r('app.color.secondary_text')).width('100%')
       }
 
-      if (this.memos.length === 0) {
-        Column({ space: 8 }) {
-          Text('还没有备忘录').fontSize(20).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-          Text('点右下角新建').fontSize(14).fontColor($r('app.color.secondary_text'))
-        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
-      } else {
-        List({ space: 10 }) {
-          ForEach(this.memos, (memo: Memo) => {
-            ListItem() {
-              MemoItem({ memo: memo })
-            }.onClick(() => { this.openMemo(memo.id); })
-          }, (memo: Memo) => `${memo.id}:${this.listVersion}`)
-        }.width('100%').layoutWeight(1).edgeEffect(EdgeEffect.Spring)
-      }
+      Scroll() {
+        Column({ space: 12 }) {
+          ForEach(TAGS, (tag: TagStyle) => {
+            MemoGroup({
+              tag: tag,
+              items: memosForTag(this.memos, tag.id),
+              onOpen: (id: string) => { this.openMemo(id); },
+              onAdd: () => { this.openMemo('', tag.id); }
+            })
+          }, (tag: TagStyle) => tag.id)
+        }.width('100%').padding({ top: 4, bottom: 4 })
+      }.width('100%').layoutWeight(1).align(Alignment.TopStart).scrollBar(BarState.Off)
 
       Row() {
         Blank()
@@ -128,7 +125,7 @@ struct MemoHome {
 @CustomDialog
 struct SyncSettings {
   controller?: CustomDialogController;
-  @StorageLink('syncCode') private syncCode: string = '';
+  @StorageLink('todoSyncCode') private syncCode: string = '';
   @Link working: boolean;
   @State private enteredCode: string = '';
   @State private enteringCode: boolean = false;

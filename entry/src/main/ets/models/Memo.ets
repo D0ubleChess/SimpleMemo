@@ -2,8 +2,20 @@ export interface Memo {
   id: string;
   title: string;
   content: string;
-  isImportant: boolean;
+  tags: string[];
+  isCompleted: boolean;
   updatedAt: number;
+}
+
+export const TAG_IDS: string[] = ['daily', 'study', 'urgent'];
+
+export function validTags(tags: string[]): boolean {
+  return Array.isArray(tags) && tags.length > 0 && tags.length <= TAG_IDS.length &&
+    tags.every((tag: string) => TAG_IDS.includes(tag)) && new Set<string>(tags).size === tags.length;
+}
+
+export function memosForTag(memos: Memo[], tag: string): Memo[] {
+  return memos.filter((memo: Memo) => memo.tags.includes(tag));
 }
 
 export function isUUID(value: string): boolean {
@@ -11,7 +23,9 @@ export function isUUID(value: string): boolean {
 }
 
 export function hasMemoText(title: string, content: string): boolean {
-  return title.trim().length > 0 || content.trim().length > 0;
+  // 同时排除换行符和复制文本时带入的不可见分隔符。
+  const visible = /[^\s\u001C-\u001F\u0085]/;
+  return visible.test(title) || visible.test(content);
 }
 
 // 无效的响应与有效的空列表要分开处理。
@@ -25,12 +39,12 @@ export function parseMemos(json: string): Memo[] | undefined {
     const ids = new Set<string>();
     for (const memo of memos) {
       if (memo === null || typeof memo !== 'object' || typeof memo.id !== 'string' ||
-        !isUUID(memo.id) || ids.has(memo.id) || typeof memo.title !== 'string' ||
+        !isUUID(memo.id) || ids.has(memo.id.toLowerCase()) || typeof memo.title !== 'string' ||
         typeof memo.content !== 'string' || !hasMemoText(memo.title, memo.content) ||
-        typeof memo.isImportant !== 'boolean' || !Number.isSafeInteger(memo.updatedAt)) {
+        !validTags(memo.tags) || typeof memo.isCompleted !== 'boolean' || !Number.isSafeInteger(memo.updatedAt)) {
         return undefined;
       }
-      ids.add(memo.id);
+      ids.add(memo.id.toLowerCase());
     }
     return memos;
   } catch {
@@ -40,12 +54,6 @@ export function parseMemos(json: string): Memo[] | undefined {
 
 export function memoTitle(memo: Memo): string {
   return memo.title.trim() || memo.content.trim().split('\n', 1)[0].trim();
-}
-
-export function memoSummary(memo: Memo): string {
-  const body = memo.content.trim();
-  // 没填标题时，正文首行已经显示在卡片顶部。
-  return memo.title.trim() ? body : body.slice(memoTitle(memo).length).trim();
 }
 
 export function memoDate(updatedAt: number, includeYear: boolean = false): string {
