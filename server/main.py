@@ -1,0 +1,75 @@
+import json
+import os
+import sqlite3
+from contextlib import asynccontextmanager, closing
+from pathlib import Path
+from typing import Annotated, Self
+
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+DB_PATH = Path(os.environ.get("MEMO_DB") or Path(__file__).with_name("memo.sqlite3"))
+UUID_PATTERN = r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+SyncCode = Annotated[str, Header(alias="X-Sync-Code", pattern=UUID_PATTERN)]
+
+
+class Memo(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    id: Annotated[str, Field(pattern=UUID_PATTERN)]
+    title: str
+    content: str
+    isImportant: bool
+    updatedAt: int
+
+    @model_validator(mode="after")
+    def check_text(self) -> Self:
+        # 只用去空白后的文本判断是否为空，保存时保留原文。
+        if not self.title.strip() and not self.content.strip():
+            raise ValueError("标题与正文至少填写一项")
+        return self
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS memo_data (sync_code TEXT PRIMARY KEY, data TEXT)")
+    yield
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.get("/memos")
+def get_memos(sync_code: SyncCode) -> list[dict]:
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        row = db.execute(
+            "SELECT data FROM memo_data WHERE sync_code = ?",
+            (sync_code.lower(),),
+        ).fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="同步码不存在")
+    return json.loads(row[0])
+
+
+@app.put("/memos")
+def put_memos(
+    sync_code: SyncCode,
+    memos: list[Memo],
+    _content_type: Annotated[
+        str, Header(alias="Content-Type", pattern=r"(?i)^application/json(?:\s*;.*)?$")
+    ],
+) -> dict[str, bool]:
+    data = json.dumps([memo.model_dump() for memo in memos], ensure_ascii=False)
+    # 请求校验通过后，用一条 SQL 原子覆盖整份数据。
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.execute(
+            """
+            INSERT INTO memo_data (sync_code, data) VALUES (?, ?)
+            ON CONFLICT(sync_code) DO UPDATE SET data = excluded.data
+            """,
+            (sync_code.lower(), data),
+        )
+    return {"ok": True}
