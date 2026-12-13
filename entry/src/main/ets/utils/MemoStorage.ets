@@ -12,7 +12,7 @@ export class MemoStorage implements SyncStorage {
     PersistentStorage.persistProp('todoList', '[]');
     PersistentStorage.persistProp('todoSyncCode', '');
     PersistentStorage.persistProp('todoNeedSync', false);
-    // 首次记录同步进度时，只有已绑定且没有待上传修改的列表可以直接认作已同步。
+    // 首次保存云端快照时，只有已绑定且没有待上传修改的列表可以直接认作已同步。
     const initial = this.getSyncCode() && !this.hasPendingChange() ? memoSnapshot(this.readMemos()) : '';
     PersistentStorage.persistProp('todoSyncSnapshot', initial);
     AppStorage.setOrCreate('memoReady', true);
@@ -24,6 +24,10 @@ export class MemoStorage implements SyncStorage {
 
   getSyncCode(): string {
     return AppStorage.get<string>('todoSyncCode') ?? '';
+  }
+
+  setSyncing(syncing: boolean): void {
+    AppStorage.setOrCreate('todoSyncing', syncing);
   }
 
   hasPendingChange(): boolean {

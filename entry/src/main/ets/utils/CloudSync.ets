@@ -32,6 +32,7 @@ export function syncMessage(result: SyncResult): string {
 export interface SyncStorage {
   getMemoJson(): string;
   getSyncCode(): string;
+  setSyncing(syncing: boolean): void;
   hasPendingChange(): boolean;
   getRevision(): number;
   acceptUpload(uploaded: Memo[], revision: number): void;
@@ -111,8 +112,7 @@ export class CloudSync {
     if (!code) {
       return Promise.resolve(SyncResult.Unconfigured);
     }
-    this.running = Promise.resolve().then(() => this.syncLatest(code));
-    return this.running;
+    return this.start(() => this.syncLatest(code));
   }
 
   connect(code: string, confirm: ConfirmDownload): Promise<SyncResult> {
@@ -122,23 +122,28 @@ export class CloudSync {
     if (this.running || this.storage.getSyncCode()) {
       return Promise.resolve(SyncResult.Busy);
     }
-    this.running = Promise.resolve().then(() => this.downloadForConnection(code, confirm));
+    return this.start(() => this.downloadForConnection(code, confirm));
+  }
+
+  private start(task: () => Promise<SyncResult>): Promise<SyncResult> {
+    // 手动和自动同步共用状态，连续上传时等最后一次请求结束再停转。
+    this.running = Promise.resolve().then(task).finally(() => {
+      this.running = undefined;
+      this.storage.setSyncing(false);
+    });
+    this.storage.setSyncing(true);
     return this.running;
   }
 
   private async syncLatest(code: string): Promise<SyncResult> {
-    try {
-      let revision: number;
-      let result: SyncResult;
-      do {
-        revision = this.storage.getRevision();
-        result = await this.syncOnce(code, revision);
-        // 有新修改就上传最新快照。请求失败且无新修改时，等下一次触发。
-      } while (this.storage.getRevision() !== revision);
-      return result;
-    } finally {
-      this.running = undefined;
-    }
+    let revision: number;
+    let result: SyncResult;
+    do {
+      revision = this.storage.getRevision();
+      result = await this.syncOnce(code, revision);
+      // 有新修改就上传最新快照。请求失败且无新修改时，等下一次触发。
+    } while (this.storage.getRevision() !== revision);
+    return result;
   }
 
   private async syncOnce(code: string, revision: number): Promise<SyncResult> {
@@ -204,8 +209,6 @@ export class CloudSync {
       return SyncResult.Downloaded;
     } catch {
       return SyncResult.Failed;
-    } finally {
-      this.running = undefined;
     }
   }
 }

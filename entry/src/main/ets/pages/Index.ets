@@ -3,7 +3,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { MemoGroup } from '../components/MemoGroup';
 import { TAGS, TagStyle } from '../components/TagStyle';
 import {
-  CompletionProgress, completionProgress, Memo, memosForTag, parseMemos, SyncProgress, syncProgress
+  CompletionProgress, completionProgress, Memo, memosForTag, parseMemos, syncProgress
 } from '../models/Memo';
 import { SyncResult, syncMessage } from '../utils/CloudSync';
 import { cloudSync, memoStorage } from '../utils/MemoStorage';
@@ -46,10 +46,12 @@ struct MemoHome {
   @StorageLink('todoList') @Watch('refreshList') private memoJson: string = '[]';
   @StorageProp('todoSyncCode') private syncCode: string = '';
   @StorageProp('todoSyncSnapshot') @Watch('refreshSync') private snapshot: string = '';
+  @StorageProp('todoSyncing') @Watch('refreshSpinner') private syncing: boolean = false;
   @State private memos: Memo[] = [];
   @State private completion: CompletionProgress = { completed: 0, percent: 0 };
-  @State private syncStatus: SyncProgress = { synced: 0, allSynced: false };
-  @State private syncing: boolean = false;
+  @State private allSynced: boolean = false;
+  @State private spinning: boolean = false;
+  private spinnerTimer: number = -1;
   @State private settingsWorking: boolean = false;
   private settings: CustomDialogController = new CustomDialogController({
     builder: SyncSettings({ working: $settingsWorking }),
@@ -64,6 +66,12 @@ struct MemoHome {
 
   aboutToAppear(): void {
     this.refreshList();
+    this.refreshSpinner();
+  }
+
+  aboutToDisappear(): void {
+    clearTimeout(this.spinnerTimer);
+    this.spinnerTimer = -1;
   }
 
   private refreshList(): void {
@@ -74,7 +82,21 @@ struct MemoHome {
   }
 
   private refreshSync(): void {
-    this.syncStatus = syncProgress(this.memos, this.snapshot);
+    this.allSynced = syncProgress(this.memos, this.snapshot).allSynced;
+  }
+
+  private refreshSpinner(): void {
+    // 快速请求也让动画显示半秒，只控制图标，不延迟网络或写入。
+    if (this.spinnerTimer !== -1) {
+      return;
+    }
+    this.spinning = this.syncing;
+    if (this.spinning) {
+      this.spinnerTimer = setTimeout(() => {
+        this.spinnerTimer = -1;
+        this.spinning = this.syncing;
+      }, 500);
+    }
   }
 
   private async openMemo(id: string = '', tag: string = ''): Promise<void> {
@@ -86,33 +108,30 @@ struct MemoHome {
   }
 
   private async manualSync(): Promise<void> {
-    this.syncing = true;
+    if (this.spinning) {
+      return;
+    }
     const result = await cloudSync.sync();
-    this.syncing = false;
     showToast(this.getUIContext(), syncMessage(result));
-  }
-
-  private syncLabel(): string {
-    if (this.syncing) {
-      return '同步中';
-    }
-    if (this.syncStatus.synced < this.memos.length) {
-      return `同步 ${this.syncStatus.synced}/${this.memos.length}`;
-    }
-    return this.syncCode && !this.syncStatus.allSynced ? '待同步' : '同步';
   }
 
   @Builder
   private syncButton() {
     Button() {
       Row({ space: 5 }) {
-        if (this.syncStatus.allSynced && !this.syncing) {
-          Image($r('app.media.cloud_done')).width(22).height(19).accessibilityText('已全部同步')
+        if (this.spinning) {
+          LoadingProgress().width(22).height(22).color($r('app.color.blue')).accessibilityText('同步中')
+        } else if (this.allSynced) {
+          Image($r('app.media.cloud_done')).width(22).height(22).objectFit(ImageFit.Contain)
+            .accessibilityText('已全部同步')
         }
-        Text(this.syncLabel()).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
+        Text(this.syncCode && !this.spinning && !this.allSynced ? '待同步' : '同步')
+          .fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
       }
-    }.height(44).padding({ left: 15, right: 15 }).backgroundColor($r('app.color.blue_tint'))
-    .enabled(!this.syncing).onClick(() => { this.manualSync(); })
+    }.height(44).constraintSize({ minWidth: 88 }).padding({ left: 15, right: 15 })
+    .backgroundColor($r('app.color.blue_tint'))
+    .hitTestBehavior(this.spinning ? HitTestMode.None : HitTestMode.Default)
+    .onClick(() => { this.manualSync(); })
   }
 
   @Builder
