@@ -1,3 +1,4 @@
+/* 云同步相关实现 */
 import { http } from '@kit.NetworkKit';
 import { isUUID, Memo, parseMemos } from '../models/Memo';
 import { MEMO_ENDPOINT } from './SyncConfig';
@@ -5,8 +6,10 @@ import { MEMO_ENDPOINT } from './SyncConfig';
 export enum SyncResult {
   Uploaded,
   Downloaded,
+  Unbound,
   Unconfigured,
   InvalidCode,
+  SameCode,
   NotFound,
   Busy,
   Changed,
@@ -18,8 +21,10 @@ export function syncMessage(result: SyncResult): string {
   switch (result) {
     case SyncResult.Uploaded: return '备忘录已上传';
     case SyncResult.Downloaded: return '备忘录已下载';
+    case SyncResult.Unbound: return '已解除绑定，本机待办已保留';
     case SyncResult.Unconfigured: return '请先在设置中配置同步码';
     case SyncResult.InvalidCode: return '请输入完整的同步码';
+    case SyncResult.SameCode: return '已绑定此同步码';
     case SyncResult.NotFound: return '未找到该同步码对应的数据';
     case SyncResult.Busy: return '同步正在进行，请稍后再试';
     case SyncResult.Changed: return '本机内容刚有修改，请重新确认下载';
@@ -38,6 +43,7 @@ export interface SyncStorage {
   acceptDownload(memos: Memo[]): void;
   clearSyncSnapshot(): void;
   bindAfterDownload(code: string, memos: Memo[]): void;
+  clearBinding(): void;
 }
 
 interface MemoResponse {
@@ -45,7 +51,7 @@ interface MemoResponse {
   body: string;
 }
 
-type ConfirmDownload = () => Promise<boolean>;
+type ConfirmDownload = (count: number) => Promise<boolean>;
 
 async function requestMemos(method: 'GET' | 'PUT', code: string, body?: string): Promise<MemoResponse> {
   const request = http.createHttp();
@@ -114,14 +120,29 @@ export class CloudSync {
     return this.start(() => this.syncLatest(code));
   }
 
-  connect(code: string, confirm: ConfirmDownload): Promise<SyncResult> {
+  connect(input: string, confirm: ConfirmDownload): Promise<SyncResult> {
+    const code = input.trim().toLowerCase();
     if (!isUUID(code)) {
       return Promise.resolve(SyncResult.InvalidCode);
     }
-    if (this.running || this.storage.getSyncCode()) {
+    if (this.running) {
       return Promise.resolve(SyncResult.Busy);
     }
+    if (code === this.storage.getSyncCode().toLowerCase()) {
+      return Promise.resolve(SyncResult.SameCode);
+    }
     return this.start(() => this.downloadForConnection(code, confirm));
+  }
+
+  unbind(): SyncResult {
+    if (this.running) {
+      return SyncResult.Busy;
+    }
+    if (!this.storage.getSyncCode()) {
+      return SyncResult.Unconfigured;
+    }
+    this.storage.clearBinding();
+    return SyncResult.Unbound;
   }
 
   private start(task: () => Promise<SyncResult>): Promise<SyncResult> {
@@ -198,7 +219,8 @@ export class CloudSync {
         return SyncResult.Changed;
       }
       const local = parseMemos(this.storage.getMemoJson());
-      if ((!local || local.length > 0) && !await confirm()) {
+      // 更换已绑定的同步码时，即使本机列表为空，也要先确认。
+      if ((this.storage.getSyncCode() || !local || local.length > 0) && !await confirm(memos.length)) {
         return SyncResult.Cancelled;
       }
       if (this.storage.getRevision() !== revision) {

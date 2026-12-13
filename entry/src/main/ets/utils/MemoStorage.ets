@@ -118,9 +118,15 @@ export class MemoStorage implements SyncStorage {
   }
 
   bindAfterDownload(code: string, memos: Memo[]): void {
-    this.acceptDownload(memos);
     AppStorage.set('todoNeedSync', false);
+    this.acceptDownload(memos);
     AppStorage.set('todoSyncCode', code);
+  }
+
+  clearBinding(): void {
+    AppStorage.set('todoSyncCode', '');
+    AppStorage.set('todoNeedSync', false);
+    this.clearSyncSnapshot();
   }
 
   private saveLocalChange(memos: Memo[]): void {

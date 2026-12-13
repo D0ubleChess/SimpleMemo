@@ -188,7 +188,8 @@ struct MemoHome {
 @CustomDialog
 struct SyncSettings {
   controller?: CustomDialogController;
-  @StorageLink('todoSyncCode') private syncCode: string = '';
+  @StorageProp('todoSyncCode') private syncCode: string = '';
+  @StorageProp('todoSyncing') private syncing: boolean = false;
   @Link working: boolean;
   @State private enteredCode: string = '';
   @State private enteringCode: boolean = false;
@@ -201,14 +202,14 @@ struct SyncSettings {
     showToast(this.getUIContext(), syncMessage(result));
   }
 
-  private async confirmOverwrite(): Promise<boolean> {
+  private async confirmAction(title: string, message: string, action: string): Promise<boolean> {
     try {
       const answer = await this.getUIContext().getPromptAction().showDialog({
-        title: '覆盖本机备忘录？',
-        message: '下载后，云端备忘录将替换本机现有的备忘录。',
+        title: title,
+        message: message,
         buttons: [
           { text: '取消', color: '#4D5D71' },
-          { text: '覆盖并下载', color: '#2457CB' }
+          { text: action, color: '#B42B3A' }
         ]
       });
       return answer.index === 1;
@@ -217,16 +218,41 @@ struct SyncSettings {
     }
   }
 
+  private confirmOverwrite(count: number): Promise<boolean> {
+    const message = count === 0 ? '云端列表为空，继续将清空本机待办。' :
+      `云端的 ${count} 条待办将替换本机全部待办。`;
+    return this.confirmAction(this.syncCode ? '更换同步码？' : '覆盖本机备忘录？',
+      message + '未上传的修改将丢失。' + (this.syncCode ? '原同步码的云端数据会保留。' : ''),
+      this.syncCode ? '确认更换' : '覆盖并下载');
+  }
+
+  private cancelInput(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    this.enteredCode = '';
+    this.enteringCode = false;
+  }
+
   private async download(): Promise<void> {
     this.getUIContext().getFocusController().clearFocus();
     this.working = true;
-    const result = await cloudSync.connect(this.enteredCode.trim(), () => this.confirmOverwrite());
+    const switching = this.syncCode.length > 0;
+    const result = await cloudSync.connect(this.enteredCode, (count: number) => this.confirmOverwrite(count));
     if (result === SyncResult.Downloaded) {
-      this.enteredCode = '';
-      this.enteringCode = false;
+      this.cancelInput();
     }
     this.working = false;
-    showToast(this.getUIContext(), syncMessage(result));
+    showToast(this.getUIContext(), switching && result === SyncResult.Downloaded ? '已更换同步码并下载待办' :
+      syncMessage(result));
+  }
+
+  private async unbind(): Promise<void> {
+    this.working = true;
+    const confirmed = await this.confirmAction('解除绑定？',
+      '此设备将停止同步，本机待办和云端数据都会保留。重新绑定需要原同步码，请先复制保存。', '解除绑定');
+    if (confirmed) {
+      showToast(this.getUIContext(), syncMessage(cloudSync.unbind()));
+    }
+    this.working = false;
   }
 
   private async copyCode(): Promise<void> {
@@ -245,23 +271,40 @@ struct SyncSettings {
 
   build() {
     Column({ space: 12 }) {
-      Text('同步码').fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+      Text(this.enteringCode && this.syncCode ? '更换同步码' : '同步码')
+        .fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
 
-      if (this.syncCode) {
+      if (this.enteringCode) {
+        if (this.syncCode) {
+          Text('输入另一台设备的同步码。验证成功后，确认更换才会替换本机待办。')
+            .fontSize(14).lineHeight(21).fontColor($r('app.color.secondary_text'))
+        }
+        TextInput({ placeholder: this.syncCode ? '输入或粘贴新同步码' : '输入或粘贴已有同步码', text: this.enteredCode })
+          .width('100%').height(48).fontSize(15).backgroundColor($r('app.color.card'))
+          .enabled(!this.working).onChange((value: string) => { this.enteredCode = value; })
+        Button(this.working ? '正在读取' : (this.syncCode ? '验证新同步码' : '下载备忘录'))
+          .width('100%').height(44).backgroundColor($r('app.color.blue'))
+          .enabled(!this.working && !this.syncing).onClick(() => { this.download(); })
+      } else if (this.syncCode) {
         Text(this.syncCode)
           .fontSize(15).fontColor($r('app.color.ink')).wordBreak(WordBreak.BREAK_ALL)
           .copyOption(CopyOptions.LocalDevice).padding(12).width('100%')
           .backgroundColor($r('app.color.card')).borderRadius(10)
+        Text('更换或解绑前，请先保存当前同步码。')
+          .fontSize(14).lineHeight(21).fontColor($r('app.color.secondary_text'))
         Button('复制同步码')
           .width('100%').height(44).backgroundColor($r('app.color.blue'))
           .onClick(() => { this.copyCode(); })
-      } else if (this.enteringCode) {
-        TextInput({ placeholder: '粘贴已有同步码', text: this.enteredCode })
-          .width('100%').height(48).fontSize(15).backgroundColor($r('app.color.card'))
-          .enabled(!this.working).onChange((value: string) => { this.enteredCode = value; })
-        Button(this.working ? '正在读取' : '下载备忘录')
-          .width('100%').height(44).backgroundColor($r('app.color.blue'))
-          .enabled(!this.working).onClick(() => { this.download(); })
+        Row({ space: 10 }) {
+          Button('更换同步码')
+            .layoutWeight(1).height(44).fontSize(15)
+            .fontColor($r('app.color.blue')).backgroundColor($r('app.color.blue_tint'))
+            .onClick(() => { this.enteringCode = true; })
+          Button('解除绑定')
+            .layoutWeight(1).height(44).fontSize(15)
+            .fontColor($r('app.color.danger')).backgroundColor('#FFF0F1')
+            .onClick(() => { this.unbind(); })
+        }.width('100%').enabled(!this.working && !this.syncing)
       } else {
         Text('用同一个同步码，在另一台设备上下载备忘录。')
           .fontSize(14).lineHeight(21).fontColor($r('app.color.secondary_text'))
@@ -275,7 +318,13 @@ struct SyncSettings {
 
       Button(this.enteringCode ? '取消' : '关闭')
         .width('100%').height(44).fontColor($r('app.color.secondary_text')).backgroundColor(Color.Transparent)
-        .enabled(!this.working).onClick(() => { this.controller?.close(); })
+        .enabled(!this.working).onClick(() => {
+          if (this.enteringCode) {
+            this.cancelInput();
+          } else {
+            this.controller?.close();
+          }
+        })
     }.alignItems(HorizontalAlign.Start).padding(22)
   }
 }
