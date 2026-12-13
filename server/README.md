@@ -28,7 +28,7 @@ curl -fsS http://127.0.0.1:18082/health
 
 将域名解析到服务器。把 `nginx.conf.example` 中的 `memo.example.com` 和证书路径换成实际值，将文件作为站点配置加载到宿主机 Nginx。使用 `nginx -t` 核对配置后重载 Nginx。只需为此服务放行 TCP `48182`，无需对外开放 `18082`。
 
-用实际域名访问 `https://memo.example.com:48182/health`，确认返回成功。将客户端 `entry/src/main/ets/utils/CloudSync.ets` 中的 `MEMO_ENDPOINT` 换成 `https://memo.example.com:48182/memos`，再构建客户端。使用新建的同步码验证上传和下载。同步码可以直接读写整份待办，请妥善保管。
+用实际域名访问 `https://memo.example.com:48182/health`，确认返回成功。首次构建客户端时，在 `entry/src/main/ets/utils/` 下将 `SyncConfig.example.ets` 复制为 `SyncConfig.ets`。只在本机的 `SyncConfig.ets` 里填写实际的 `MEMO_ENDPOINT`，例如 `https://memo.example.com:48182/memos`，然后重新构建。使用新建的同步码验证上传和下载。同步码可以直接读写整份待办，请妥善保管。
 
 ## 4. 更新与数据保留
 

@@ -1,7 +1,6 @@
 import { http } from '@kit.NetworkKit';
 import { isUUID, Memo, parseMemos } from '../models/Memo';
-
-const MEMO_ENDPOINT = 'http://10.0.2.2:18082/memos';
+import { MEMO_ENDPOINT } from './SyncConfig';
 
 export enum SyncResult {
   Uploaded,
