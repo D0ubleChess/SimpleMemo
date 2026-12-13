@@ -1,0 +1,11 @@
+{
+  "color": [
+    { "name": "paper", "value": "#FFFFFF" },
+    { "name": "ink", "value": "#182334" },
+    { "name": "secondary_text", "value": "#4D5D71" },
+    { "name": "card", "value": "#F4F6F9" },
+    { "name": "blue", "value": "#2457CB" },
+    { "name": "blue_tint", "value": "#EDF3FF" },
+    { "name": "danger", "value": "#B42B3A" }
+  ]
+}
