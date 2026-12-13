@@ -18,6 +18,19 @@ export function memosForTag(memos: Memo[], tag: string): Memo[] {
   return memos.filter((memo: Memo) => memo.tags.includes(tag));
 }
 
+export interface CompletionProgress {
+  completed: number;
+  percent: number;
+}
+
+export function completionProgress(memos: Memo[]): CompletionProgress {
+  const completed = memos.filter((memo: Memo) => memo.isCompleted).length;
+  return {
+    completed: completed,
+    percent: memos.length === 0 ? 0 : Math.round(completed * 100 / memos.length)
+  };
+}
+
 // 保存内容或标签会改变时间，勾选只改变完成状态。
 export function memoVersion(memo: Memo): string {
   return `${memo.id}:${memo.updatedAt}:${memo.isCompleted}`;

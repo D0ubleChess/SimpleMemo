@@ -2,7 +2,9 @@ import { FrameCallback, UIContext } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { MemoGroup } from '../components/MemoGroup';
 import { TAGS, TagStyle } from '../components/TagStyle';
-import { Memo, memosForTag, parseMemos, SyncProgress, syncProgress } from '../models/Memo';
+import {
+  CompletionProgress, completionProgress, Memo, memosForTag, parseMemos, SyncProgress, syncProgress
+} from '../models/Memo';
 import { SyncResult, syncMessage } from '../utils/CloudSync';
 import { cloudSync, memoStorage } from '../utils/MemoStorage';
 
@@ -43,9 +45,10 @@ struct Index {
 struct MemoHome {
   @StorageLink('todoList') @Watch('refreshList') private memoJson: string = '[]';
   @StorageProp('todoSyncCode') private syncCode: string = '';
-  @StorageProp('todoSyncSnapshot') @Watch('refreshProgress') private snapshot: string = '';
+  @StorageProp('todoSyncSnapshot') @Watch('refreshSync') private snapshot: string = '';
   @State private memos: Memo[] = [];
-  @State private progress: SyncProgress = { synced: 0, allSynced: false };
+  @State private completion: CompletionProgress = { completed: 0, percent: 0 };
+  @State private syncStatus: SyncProgress = { synced: 0, allSynced: false };
   @State private syncing: boolean = false;
   @State private settingsWorking: boolean = false;
   private settings: CustomDialogController = new CustomDialogController({
@@ -65,11 +68,13 @@ struct MemoHome {
 
   private refreshList(): void {
     this.memos = (parseMemos(this.memoJson) ?? []).sort((a: Memo, b: Memo) => b.updatedAt - a.updatedAt);
-    this.refreshProgress();
+    // 同一条待办可以出现在多个分组，完成进度只统计原始列表。
+    this.completion = completionProgress(this.memos);
+    this.refreshSync();
   }
 
-  private refreshProgress(): void {
-    this.progress = syncProgress(this.memos, this.snapshot);
+  private refreshSync(): void {
+    this.syncStatus = syncProgress(this.memos, this.snapshot);
   }
 
   private async openMemo(id: string = '', tag: string = ''): Promise<void> {
@@ -87,22 +92,40 @@ struct MemoHome {
     showToast(this.getUIContext(), syncMessage(result));
   }
 
+  private syncLabel(): string {
+    if (this.syncing) {
+      return '同步中';
+    }
+    if (this.syncStatus.synced < this.memos.length) {
+      return `同步 ${this.syncStatus.synced}/${this.memos.length}`;
+    }
+    return this.syncCode && !this.syncStatus.allSynced ? '待同步' : '同步';
+  }
+
+  @Builder
+  private syncButton() {
+    Button() {
+      Row({ space: 5 }) {
+        if (this.syncStatus.allSynced && !this.syncing) {
+          Image($r('app.media.cloud_done')).width(22).height(19).accessibilityText('已全部同步')
+        }
+        Text(this.syncLabel()).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
+      }
+    }.height(44).padding({ left: 15, right: 15 }).backgroundColor($r('app.color.blue_tint'))
+    .enabled(!this.syncing).onClick(() => { this.manualSync(); })
+  }
+
   @Builder
   private summary() {
-    Row({ space: 8 }) {
-      Image($r('app.media.memo_list')).width(20).height(20)
+    Row({ space: 6 }) {
+      Image($r('app.media.memo_list')).width(19).height(19)
       Text(`共 ${this.memos.length} 条待办`).fontSize(15).fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.ink'))
-      Blank()
-      if (this.progress.allSynced) {
-        Image($r('app.media.cloud_done')).width(28).height(24).accessibilityText('已全部同步')
-      } else if (this.progress.synced < this.memos.length) {
-        Text(`已同步 ${this.progress.synced}/${this.memos.length}`).fontSize(14)
-          .fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
-      } else {
-        Text(this.syncCode ? '待同步' : '未开启同步').fontSize(14).fontColor($r('app.color.secondary_text'))
-      }
-    }.width('100%').height(44).padding({ left: 15, right: 15 })
+        .fontColor($r('app.color.ink')).layoutWeight(1)
+      Text(`已完成 ${this.completion.completed} 项（${this.completion.percent}%）`)
+        .fontSize(14).fontColor($r('app.color.ink'))
+      Progress({ value: this.completion.percent, total: 100, type: ProgressType.Ring })
+        .width(22).height(22).style({ strokeWidth: 4 }).color('#28B37A').backgroundColor('#DFE5ED')
+    }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 14, right: 14, top: 8, bottom: 8 })
     .backgroundColor($r('app.color.card')).borderRadius(13)
   }
 
@@ -110,9 +133,7 @@ struct MemoHome {
     Column({ space: 12 }) {
       Row({ space: 4 }) {
         Text('备忘录').fontSize(32).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).layoutWeight(1)
-        Button(this.syncing ? '同步中' : '同步')
-          .height(44).fontSize(15).fontColor($r('app.color.blue')).backgroundColor($r('app.color.blue_tint'))
-          .enabled(!this.syncing).onClick(() => { this.manualSync(); })
+        this.syncButton()
         Button('设置')
           .height(44).fontSize(15).fontColor($r('app.color.blue')).backgroundColor(Color.Transparent)
           .onClick(() => { this.settings.open(); })
