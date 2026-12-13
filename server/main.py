@@ -46,6 +46,13 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+@app.get("/health")
+def health() -> dict[str, bool]:
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        db.execute("SELECT 1 FROM memo_data LIMIT 1").fetchone()
+    return {"ok": True}
+
+
 @app.get("/memos")
 def get_memos(sync_code: SyncCode) -> list[dict]:
     with closing(sqlite3.connect(DB_PATH)) as db:

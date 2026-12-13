@@ -1,0 +1,13 @@
+name: simplememo
+services:
+  api:
+    image: simplememo-server:latest
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18082:48182"
+    volumes:
+      - data:/data
+
+volumes:
+  data:

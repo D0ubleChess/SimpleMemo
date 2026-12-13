@@ -1,0 +1,20 @@
+# 放到宿主机 Nginx 的 http 配置中，先替换域名和证书路径。
+server {
+    listen 48182 ssl;
+    server_name memo.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/memo.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/memo.example.com/privkey.pem;
+
+    location = /memos {
+        proxy_pass http://127.0.0.1:18082;
+    }
+
+    location = /health {
+        proxy_pass http://127.0.0.1:18082;
+    }
+
+    location / {
+        return 404;
+    }
+}
