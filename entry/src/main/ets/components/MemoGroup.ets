@@ -64,7 +64,7 @@ export struct MemoGroup {
       }
       Row({ space: 7 }) {
         Text('＋').fontSize(19).width(16).textAlign(TextAlign.Center).fontColor('#748597')
-        Text('快速添加' + this.tag.name + '待办…').fontSize(14).fontColor('#67788B')
+        Text('添加待办').fontSize(14).fontColor('#67788B')
       }.width('100%').height(34).onClick(this.onAdd)
     }
     .width('100%').padding({ left: 15, right: 15, top: 9, bottom: 7 })
