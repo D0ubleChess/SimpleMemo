@@ -1,4 +1,4 @@
-import { Memo } from '../models/Memo';
+import { Memo, memoVersion } from '../models/Memo';
 import { MemoItem } from './MemoItem';
 import { TagStyle } from './TagStyle';
 
@@ -60,7 +60,7 @@ export struct MemoGroup {
       } else {
         ForEach(this.expanded ? this.items : this.items.slice(0, 1), (memo: Memo) => {
           MemoItem({ memo: memo, accent: this.tag.accent, onOpen: this.onOpen })
-        }, (memo: Memo) => `${memo.id}:${memo.updatedAt}:${memo.isCompleted}`)
+        }, (memo: Memo) => memoVersion(memo))
       }
       Row({ space: 7 }) {
         Text('＋').fontSize(19).width(16).textAlign(TextAlign.Center).fontColor('#748597')

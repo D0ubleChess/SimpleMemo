@@ -34,8 +34,9 @@ export interface SyncStorage {
   getSyncCode(): string;
   hasPendingChange(): boolean;
   getRevision(): number;
-  acceptUpload(): void;
+  acceptUpload(uploaded: Memo[], revision: number): void;
   acceptDownload(memos: Memo[]): void;
+  clearSyncSnapshot(): void;
   bindAfterDownload(code: string, memos: Memo[]): void;
 }
 
@@ -144,22 +145,25 @@ export class CloudSync {
     try {
       if (this.storage.hasPendingChange()) {
         const body = this.storage.getMemoJson();
-        if (!parseMemos(body)) {
+        const uploaded = parseMemos(body);
+        if (!uploaded) {
           return SyncResult.Failed;
         }
         const response = await requestMemos('PUT', code, body);
         if (response.status !== 200 || (JSON.parse(response.body) as UploadReply)?.ok !== true) {
           return SyncResult.Failed;
         }
-        if (this.storage.getRevision() === revision) {
-          this.storage.acceptUpload();
-        }
+        this.storage.acceptUpload(uploaded, revision);
         return SyncResult.Uploaded;
       }
 
       const response = await requestMemos('GET', code);
+      if (response.status === 404) {
+        this.storage.clearSyncSnapshot();
+        return SyncResult.NotFound;
+      }
       if (response.status !== 200) {
-        return response.status === 404 ? SyncResult.NotFound : SyncResult.Failed;
+        return SyncResult.Failed;
       }
       const memos = parseMemos(response.body);
       if (!memos) {

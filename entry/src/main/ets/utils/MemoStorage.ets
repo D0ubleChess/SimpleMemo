@@ -1,5 +1,5 @@
 import { util } from '@kit.ArkTS';
-import { hasMemoText, Memo, parseMemos, validTags } from '../models/Memo';
+import { hasMemoText, Memo, memoSnapshot, parseMemos, validTags } from '../models/Memo';
 import { CloudSync, SyncStorage } from './CloudSync';
 
 export class MemoStorage implements SyncStorage {
@@ -9,10 +9,12 @@ export class MemoStorage implements SyncStorage {
     if (AppStorage.get<boolean>('memoReady')) {
       return;
     }
-    // 列表、同步码和待上传状态在页面绑定前一起恢复。
     PersistentStorage.persistProp('todoList', '[]');
     PersistentStorage.persistProp('todoSyncCode', '');
     PersistentStorage.persistProp('todoNeedSync', false);
+    // 首次记录同步进度时，只有已绑定且没有待上传修改的列表可以直接认作已同步。
+    const initial = this.getSyncCode() && !this.hasPendingChange() ? memoSnapshot(this.readMemos()) : '';
+    PersistentStorage.persistProp('todoSyncSnapshot', initial);
     AppStorage.setOrCreate('memoReady', true);
   }
 
@@ -46,13 +48,15 @@ export class MemoStorage implements SyncStorage {
     if (id && index < 0) {
       return false;
     }
+    // 同一条待办连续保存时，修改时间也要能区分前后两次内容。
+    const nextTime = (memos[index]?.updatedAt ?? 0) + 1;
     const memo: Memo = {
       id: id || util.generateRandomUUID(),
       title: title.trim(),
       content: content,
       tags: selected,
       isCompleted: index >= 0 && memos[index].isCompleted,
-      updatedAt: Date.now()
+      updatedAt: Math.max(Date.now(), Number.isSafeInteger(nextTime) ? nextTime : 0)
     };
     if (index < 0) {
       memos.push(memo);
@@ -92,12 +96,21 @@ export class MemoStorage implements SyncStorage {
     }
   }
 
-  acceptUpload(): void {
-    AppStorage.set('todoNeedSync', false);
+  acceptUpload(uploaded: Memo[], revision: number): void {
+    // 请求途中可能又有修改，只记下服务端实际确认的那份列表。
+    AppStorage.set('todoSyncSnapshot', memoSnapshot(uploaded));
+    if (revision === this.revision) {
+      AppStorage.set('todoNeedSync', false);
+    }
   }
 
   acceptDownload(memos: Memo[]): void {
+    AppStorage.set('todoSyncSnapshot', memoSnapshot(memos));
     AppStorage.set('todoList', JSON.stringify(memos));
+  }
+
+  clearSyncSnapshot(): void {
+    AppStorage.set('todoSyncSnapshot', '');
   }
 
   bindAfterDownload(code: string, memos: Memo[]): void {

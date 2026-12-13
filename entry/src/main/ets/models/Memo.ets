@@ -18,6 +18,31 @@ export function memosForTag(memos: Memo[], tag: string): Memo[] {
   return memos.filter((memo: Memo) => memo.tags.includes(tag));
 }
 
+// 保存内容或标签会改变时间，勾选只改变完成状态。
+export function memoVersion(memo: Memo): string {
+  return `${memo.id}:${memo.updatedAt}:${memo.isCompleted}`;
+}
+
+export function memoSnapshot(memos: Memo[]): string {
+  return JSON.stringify(memos.map(memoVersion));
+}
+
+export interface SyncProgress {
+  synced: number;
+  allSynced: boolean;
+}
+
+export function syncProgress(memos: Memo[], snapshot: string): SyncProgress {
+  // 空字符串表示尚无云端记录，"[]" 表示云端已确认空列表。
+  const confirmed = new Set<string>(JSON.parse(snapshot || '[]') as string[]);
+  const synced = memos.filter((memo: Memo) => confirmed.has(memoVersion(memo))).length;
+  return {
+    synced: synced,
+    // 还要检查云端条数，否则删除未上传时会误报全部同步。
+    allSynced: snapshot.length > 0 && synced === memos.length && synced === confirmed.size
+  };
+}
+
 export function isUUID(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }

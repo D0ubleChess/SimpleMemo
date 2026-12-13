@@ -2,7 +2,7 @@ import { FrameCallback, UIContext } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { MemoGroup } from '../components/MemoGroup';
 import { TAGS, TagStyle } from '../components/TagStyle';
-import { Memo, memosForTag, parseMemos } from '../models/Memo';
+import { Memo, memosForTag, parseMemos, SyncProgress, syncProgress } from '../models/Memo';
 import { SyncResult, syncMessage } from '../utils/CloudSync';
 import { cloudSync, memoStorage } from '../utils/MemoStorage';
 
@@ -42,9 +42,10 @@ struct Index {
 @Component
 struct MemoHome {
   @StorageLink('todoList') @Watch('refreshList') private memoJson: string = '[]';
-  @StorageLink('todoSyncCode') private syncCode: string = '';
-  @StorageLink('todoNeedSync') private needSync: boolean = false;
+  @StorageProp('todoSyncCode') private syncCode: string = '';
+  @StorageProp('todoSyncSnapshot') @Watch('refreshProgress') private snapshot: string = '';
   @State private memos: Memo[] = [];
+  @State private progress: SyncProgress = { synced: 0, allSynced: false };
   @State private syncing: boolean = false;
   @State private settingsWorking: boolean = false;
   private settings: CustomDialogController = new CustomDialogController({
@@ -64,6 +65,11 @@ struct MemoHome {
 
   private refreshList(): void {
     this.memos = (parseMemos(this.memoJson) ?? []).sort((a: Memo, b: Memo) => b.updatedAt - a.updatedAt);
+    this.refreshProgress();
+  }
+
+  private refreshProgress(): void {
+    this.progress = syncProgress(this.memos, this.snapshot);
   }
 
   private async openMemo(id: string = '', tag: string = ''): Promise<void> {
@@ -81,6 +87,25 @@ struct MemoHome {
     showToast(this.getUIContext(), syncMessage(result));
   }
 
+  @Builder
+  private summary() {
+    Row({ space: 8 }) {
+      Image($r('app.media.memo_list')).width(20).height(20)
+      Text(`共 ${this.memos.length} 条待办`).fontSize(15).fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.ink'))
+      Blank()
+      if (this.progress.allSynced) {
+        Image($r('app.media.cloud_done')).width(28).height(24).accessibilityText('已全部同步')
+      } else if (this.progress.synced < this.memos.length) {
+        Text(`已同步 ${this.progress.synced}/${this.memos.length}`).fontSize(14)
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
+      } else {
+        Text(this.syncCode ? '待同步' : '未开启同步').fontSize(14).fontColor($r('app.color.secondary_text'))
+      }
+    }.width('100%').height(44).padding({ left: 15, right: 15 })
+    .backgroundColor($r('app.color.card')).borderRadius(13)
+  }
+
   build() {
     Column({ space: 12 }) {
       Row({ space: 4 }) {
@@ -93,9 +118,7 @@ struct MemoHome {
           .onClick(() => { this.settings.open(); })
       }.width('100%')
 
-      if (this.syncCode && this.needSync) {
-        Text('有待上传的修改').fontSize(13).fontColor($r('app.color.secondary_text')).width('100%')
-      }
+      this.summary()
 
       Scroll() {
         Column({ space: 12 }) {
