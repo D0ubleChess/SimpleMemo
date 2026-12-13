@@ -12,6 +12,12 @@ cp -n entry/src/main/ets/utils/SyncConfig.example.ets entry/src/main/ets/utils/S
 
 用 DevEco Studio 打开项目，选择手机模拟器并运行 `entry`。本地增删改查可以直接使用。
 
+## 下载模拟器安装包
+
+登录 GitHub，在[构建鸿蒙客户端](https://github.com/D0ubleChess/SimpleMemo/actions/workflows/client.yml)中打开一次成功的运行，在 **Artifacts** 下下载 `simplememo-harmonyos`。解压后得到 `SimpleMemo-unsigned.hap` 和校验文件 `SHA256SUMS`。用 DevEco Studio 启动鸿蒙模拟器后，在解压目录运行 `hdc install -r SimpleMemo-unsigned.hap`。
+
+客户端代码、工程配置或客户端工作流推送到 `main` 后自动构建，也可以点 **Run workflow** 手动运行。工作流使用 [26.0.1.450 命令行工具镜像](https://github.com/ErBWs/ohos-sdk/releases/tag/26.0.1.450)，校验下载文件后构建未签名调试包。安装包使用下方的模拟器地址，保留 30 天。
+
 ## 连接同步服务
 
 示例配置通过 `http://10.0.2.2:18082/memos` 访问开发机。在装有 uv 的开发机上，另开一个终端，从项目根目录启动服务。

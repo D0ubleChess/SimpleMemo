@@ -1,0 +1,88 @@
+name: 构建鸿蒙客户端
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "AppScope/**"
+      - "entry/**"
+      - "hvigor/**"
+      - "hvigorfile.ts"
+      - "build-profile.json5"
+      - "oh-package*.json5"
+      - ".github/workflows/client.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 使用模拟器同步地址
+        run: |
+          cd entry/src/main/ets/utils
+          test ! -e SyncConfig.ets
+          cp SyncConfig.example.ets SyncConfig.ets
+
+      - name: 下载并校验鸿蒙命令行工具
+        working-directory: ${{ runner.temp }}
+        run: |
+          url=https://github.com/ErBWs/ohos-sdk/releases/download/26.0.1.450/ohos-sdk-linux-amd64.tar.gz
+          for part in aa ab; do
+            curl -fsSL --retry 3 "$url.$part" -o "sdk.$part"
+          done
+          # 两个分卷分别校验，通过后直接解压，避免再存一份合并后的压缩包。
+          sha256sum -c <<'SHA256'
+          55a490dcdea26ad51a6cc2522bd4ab1bde6bac0bfcea61bf3f010e0368ae3806  sdk.aa
+          d815f5a154ffe989dc260bf6fdb4a0c26e701a81402a242834f8f3b0fa0a85f0  sdk.ab
+          SHA256
+          cat sdk.aa sdk.ab | tar -xzf -
+          echo "DEVECO_SDK_HOME=$RUNNER_TEMP/command-line-tools/sdk" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/command-line-tools/bin" >> "$GITHUB_PATH"
+
+      - name: 构建未签名调试包
+        run: |
+          export PATH="$RUNNER_TEMP/command-line-tools/tool/node/bin:$PATH"
+          ohpm install --all
+          hvigorw --mode module -p module=entry@default -p product=default -p buildMode=debug assembleHap --no-daemon
+
+      - name: 核对安装包和同步地址
+        run: |
+          mkdir dist
+          cp entry/build/default/outputs/default/entry-default-unsigned.hap dist/SimpleMemo-unsigned.hap
+          cd dist
+          python3 - <<'PY'
+          import json
+          import re
+          import zipfile
+
+          with zipfile.ZipFile('SimpleMemo-unsigned.hap') as hap:
+              if hap.testzip() or json.loads(hap.read('module.json'))['app']['bundleName'] != 'com.doublechess.simplememo':
+                  raise SystemExit('应用包损坏或包名不匹配')
+              urls = set(re.findall(rb'https?://[a-zA-Z0-9.:-]+/memos', hap.read('ets/modules.abc')))
+              if urls != {b'http://10.0.2.2:18082/memos'}:
+                  raise SystemExit('同步地址与模拟器配置不符，停止上传')
+          PY
+          sha256sum SimpleMemo-unsigned.hap > SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simplememo-harmonyos
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
